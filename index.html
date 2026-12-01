@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Manage the team queue and two football turfs at MAKsports Arena.">
+<title>TurfQueue | MAKsports Arena</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101811;color:#f3f8ee;--line:#354738;--lime:#c6f575;--muted:#afc0ad}
+*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid var(--line);padding:20px max(5%,calc((100vw - 1080px)/2));display:flex;justify-content:space-between;align-items:center;gap:12px}header strong{font-size:1.2rem;white-space:nowrap}header span{color:var(--muted);text-align:right}.mark{color:var(--lime);margin-right:7px}main{width:min(1080px,90%);margin:32px auto}.hero{padding:30px;border:1px solid #4c634c;border-radius:20px;background:repeating-linear-gradient(90deg,#233b26 0 64px,#263f29 64px 128px)}h1,h2,p{margin-top:0}h1{font-size:clamp(2rem,6vw,3.5rem);line-height:1.05;margin-bottom:12px}.hero p{margin:0;color:#d0e3cc}h2{font-size:1.2rem;margin-bottom:12px}.top{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}.card,.queue{background:#19241b;border:1px solid var(--line);border-radius:16px;padding:20px}.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.state{color:var(--lime);font-size:.85rem}.team{min-height:1.4em;color:var(--muted);margin-bottom:8px;overflow-wrap:anywhere}.timer{display:block;font-size:3rem;font-weight:750;font-variant-numeric:tabular-nums;margin-bottom:12px}button,input{font:inherit;border-radius:9px;padding:10px 12px}input{width:100%;min-width:0;color:inherit;background:#101811;border:1px solid #647564}button{background:var(--lime);color:#182415;border:1px solid transparent;font-weight:700;cursor:pointer}button:disabled{cursor:default;opacity:.45}.secondary{color:#eef7e8;background:#29382b;border-color:#536652}form{display:grid;grid-template-columns:1fr 110px auto;align-items:end;gap:10px}label{display:grid;gap:5px;font-size:.9rem}ol{padding:0;list-style:none;margin:14px 0 0}li{border-top:1px solid var(--line);padding:10px 0;display:flex;justify-content:space-between;align-items:center;gap:10px}li span{overflow-wrap:anywhere}small,.empty,footer{color:var(--muted)}#message{color:#fce4a4;margin:12px 0 0;min-height:1.4em}footer{margin-top:16px;font-size:.85rem}@media(max-width:620px){main{margin-top:18px}.hero,.card,.queue{padding:15px}.top{gap:8px}form{grid-template-columns:1fr 94px}form button{grid-column:1/-1}.timer{font-size:2.25rem}.card button{width:100%}}
+</style>
+<header><strong><span class="mark" aria-hidden="true">▰</span>TurfQueue</strong><span>MAKsports Arena</span></header>
+<main>
+<section class="hero" aria-labelledby="title"><h1 id="title">Turf session dashboard</h1><p>Register teams, call the next team and track both turfs.</p></section>
+<div id="turfs" class="top"></div>
+<section class="queue" aria-labelledby="queue-title">
+<h2 id="queue-title">Team queue <small id="count"></small></h2>
+<form id="register">
+<label>Team name<input id="name" required maxlength="45" placeholder="Enter a team name"></label>
+<label>Minutes<input id="minutes" type="number" min="1" max="180" required value="30"></label>
+<button>Add team</button>
+</form>
+<p id="message" role="status"></p>
+<ol id="waiting" aria-label="Teams in arrival order"></ol>
+</section>
+<footer>Queue and sessions are saved in this browser. Use one shared device to run the queue.</footer>
+</main>
+<script>
+'use strict';
+const key = 'turfqueue-v1';
+const initial = () => ({next: 1, waiting: [], turfs: [null, null]});
+function restore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (saved && Array.isArray(saved.waiting) && saved.turfs?.length === 2 && Number.isInteger(saved.next)) return saved;
+  } catch {}
+  return initial();
+}
+let state = restore();
+const el = id => document.getElementById(id);
+const message = text => { el('message').textContent = text; };
+function save() {
+  try { localStorage.setItem(key, JSON.stringify(state)); }
+  catch { message('Browser storage is unavailable. Keep this tab open to preserve the queue.'); }
+  render();
+}
+function ticket(team) { return '#' + String(team.id).padStart(3, '0'); }
+const cards = state.turfs.map((_, index) => {
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.innerHTML = '<div class="card-head"><h2>Turf ' + (index + 1) + '</h2><span class="state"></span></div><p class="team"></p><time class="timer" aria-label="Time remaining"></time><button type="button"></button>';
+  const [status, team, timer, button] = card.querySelectorAll('.state,.team,time,button');
+  button.addEventListener('click', () => {
+    if (state.turfs[index]) {
+      const session = state.turfs[index];
+      if (session.end > Date.now() && !confirm('End the session for ' + session.name + '?')) return;
+      state.turfs[index] = null;
+      message('Turf ' + (index + 1) + ' is available.');
+    } else {
+      const next = state.waiting.shift();
+      if (!next) return;
+      state.turfs[index] = {...next, end: Date.now() + next.minutes * 60000};
+      message(next.name + ' started on Turf ' + (index + 1) + '.');
+    }
+    save();
+  });
+  el('turfs').append(card);
+  return {status, team, timer, button, expired: false};
+});
+function tick(announce = true) {
+  cards.forEach(({status, timer, button}, index) => {
+    const session = state.turfs[index];
+    const seconds = session ? Math.max(0, Math.ceil((session.end - Date.now()) / 1000)) : 0;
+    const expired = Boolean(session && seconds === 0);
+    const clock = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+    timer.textContent = session ? clock : '–:–';
+    status.textContent = expired ? 'Time expired' : session ? 'In play' : 'Available';
+    button.textContent = expired ? 'Clear turf' : session ? 'End session' : 'Start next team';
+    button.disabled = !session && !state.waiting.length;
+    if (announce && expired && !cards[index].expired) message('Time expired on Turf ' + (index + 1) + ' for ' + session.name + '.');
+    cards[index].expired = expired;
+  });
+}
+function render() {
+  cards.forEach(({team}, index) => {
+    const session = state.turfs[index];
+    team.textContent = session ? ticket(session) + '  ' + session.name : 'Ready for the next team';
+  });
+  el('count').textContent = '(' + state.waiting.length + ' waiting)';
+  const rows = state.waiting.map(team => {
+    const row = document.createElement('li');
+    const detail = document.createElement('span');
+    detail.textContent = ticket(team) + '  ' + team.name + ' · ' + team.minutes + ' min';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', 'Remove ' + team.name);
+    remove.addEventListener('click', () => {
+      state.waiting = state.waiting.filter(item => item.id !== team.id);
+      message(team.name + ' was removed from the queue.');
+      save();
+    });
+    row.append(detail, remove);
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = 'No teams waiting.';
+    rows.push(empty);
+  }
+  el('waiting').replaceChildren(...rows);
+  tick(false);
+}
+el('register').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = el('name').value.trim();
+  const minutes = el('minutes').valueAsNumber;
+  if (!name) { message('Enter a team name.'); return; }
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) return;
+  if ([...state.waiting, ...state.turfs.filter(Boolean)].some(team => team.name.toLowerCase() === name.toLowerCase())) {
+    message('That team is already waiting or playing.');
+    return;
+  }
+  const team = {id: state.next++, name, minutes};
+  state.waiting.push(team);
+  message(name + ' joined the queue as ' + ticket(team) + '.');
+  el('name').value = '';
+  el('name').focus();
+  save();
+});
+render();
+setInterval(tick, 250);
+</script>
+</html>
